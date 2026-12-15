@@ -5,176 +5,334 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>عداد الضغط</title>
 <style>
-  :root { color-scheme: dark; --bg:#0f1115; --fg:#fff; --accent:#22c55e; --mut:#9ca3af; }
-  * { box-sizing: border-box; }
-  html, body { margin:0; height:100%; background:var(--bg); color:var(--fg);
+  :root { color-scheme: dark; --bg:#0b0d12; --card:#161a23; --fg:#f4f6fb; --mut:#8b93a7;
+    --g:#22e07a; --a:#ffb020; --r:#ff4d6d; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--fg); overflow:hidden;
     font-family: system-ui, -apple-system, "Segoe UI", Tahoma, sans-serif; }
   body { display:flex; flex-direction:column; padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); }
   .stage { position:relative; flex:1; min-height:0; background:#000; overflow:hidden; }
   video, canvas { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
-  .mirror { transform: scaleX(-1); }
-  .hud { position:absolute; top:12px; inset-inline:12px; display:flex; justify-content:space-between;
-    align-items:flex-start; pointer-events:none; }
-  .count { font-size:72px; font-weight:800; line-height:1; color:var(--accent);
-    text-shadow:0 2px 12px rgba(0,0,0,.7); }
-  .info { text-align:end; font-size:14px; color:#fff; text-shadow:0 1px 6px rgba(0,0,0,.8); }
-  .bar { display:flex; gap:8px; padding:12px; }
-  button { flex:1; padding:14px 8px; font-size:16px; font-weight:600; border:0; border-radius:12px;
-    background:#1f2430; color:var(--fg); }
-  button.primary { background:var(--accent); color:#04210f; }
-  #msg { padding:0 12px 10px; font-size:13px; color:var(--mut); text-align:center; min-height:20px; }
+  video { filter:brightness(.8); }
+  .mirror { transform:scaleX(-1); }
+
+  .top { position:absolute; top:10px; inset-inline:10px; display:flex; flex-direction:column; gap:8px; pointer-events:none; }
+  .row { display:flex; justify-content:space-between; align-items:center; }
+  .pill { background:rgba(10,12,18,.65); backdrop-filter:blur(8px); border:1px solid rgba(255,255,255,.12);
+    padding:6px 12px; border-radius:999px; font-size:13px; font-weight:600; }
+  #stage.down { color:var(--a); } #stage.up { color:var(--g); }
+  .bar { height:8px; border-radius:99px; background:rgba(255,255,255,.15); overflow:hidden; display:none; }
+  .bar i { display:block; height:100%; width:0; background:linear-gradient(90deg,var(--g),#7dffb4); transition:width .15s; }
+  .count { text-align:center; font-size:110px; font-weight:900; line-height:1; margin-top:4px;
+    text-shadow:0 4px 24px rgba(0,0,0,.8); }
+  .count.bump { animation:bump .22s ease-out; }
+  @keyframes bump { 0%{transform:scale(1)} 40%{transform:scale(1.25); color:var(--g)} 100%{transform:scale(1)} }
+  .sub { text-align:center; font-size:13px; color:#dfe4f1; text-shadow:0 1px 8px #000; min-height:18px; }
+
+  .overlay { position:absolute; inset:0; display:none; align-items:center; justify-content:center;
+    background:rgba(5,7,11,.82); backdrop-filter:blur(6px); padding:16px; z-index:5; }
+  .overlay.show { display:flex; }
+  #cd { font-size:160px; font-weight:900; color:var(--g); background:transparent; backdrop-filter:none; pointer-events:none; }
+  .sheet { width:100%; max-width:440px; max-height:100%; overflow:auto; }
+  h2 { margin:0 0 4px; font-size:22px; } .hint { color:var(--mut); font-size:13px; margin:0 0 14px; }
+  .grid { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+  .ch { background:var(--card); border:1px solid rgba(255,255,255,.08); border-radius:16px; padding:14px 12px;
+    text-align:start; color:var(--fg); font:inherit; }
+  .ch.sel { border-color:var(--g); box-shadow:0 0 0 2px rgba(34,224,122,.25) inset; }
+  .ch b { display:block; font-size:16px; margin-bottom:4px; } .ch span { display:block; font-size:12px; color:var(--mut); }
+  .ch em { display:block; font-style:normal; font-size:12px; color:var(--a); margin-top:6px; }
+  .res { background:var(--card); border-radius:20px; padding:22px; text-align:center; width:100%; max-width:380px; }
+  .res .big { font-size:72px; font-weight:900; color:var(--g); line-height:1; }
+  .res p { margin:8px 0; color:var(--mut); } .res .rec { color:var(--a); font-weight:700; }
+
+  .dock { display:flex; gap:8px; padding:12px; background:var(--bg); }
+  button { font:inherit; border:0; cursor:pointer; }
+  .b { flex:1; padding:15px 8px; font-size:16px; font-weight:700; border-radius:14px; background:#1d2230; color:var(--fg); }
+  .b.main { flex:2; background:var(--g); color:#04210f; font-size:18px; }
+  .b.main.stop { background:var(--r); color:#fff; }
+  .b:disabled { opacity:.5; }
+  #msg { padding:0 12px 6px; font-size:12px; color:var(--mut); text-align:center; min-height:18px; }
 </style>
 </head>
 <body>
-<div class="stage">
+<div class="stage" id="st">
   <video id="video" class="mirror" playsinline muted></video>
   <canvas id="canvas" class="mirror"></canvas>
-  <div class="hud">
+
+  <div class="top">
+    <div class="row"><div class="pill" id="chname">حر</div><div class="pill" id="stage">—</div><div class="pill" id="timer">0.0s</div></div>
+    <div class="bar" id="bar"><i id="barfill"></i></div>
     <div class="count" id="count">0</div>
-    <div class="info"><div id="stage">—</div><div id="angle"></div></div>
+    <div class="sub" id="sub"></div>
+  </div>
+
+  <div class="overlay" id="cd">3</div>
+
+  <div class="overlay show" id="menu">
+    <div class="sheet">
+      <h2>اختار تحدي 💪</h2>
+      <p class="hint">حط الموبايل على الأرض بزاوية جانبية بحيث جسمك كله يبان.</p>
+      <div class="grid" id="grid"></div>
+      <div style="height:12px"></div>
+      <button class="b main" id="go" style="width:100%">يلا نبدأ</button>
+    </div>
+  </div>
+
+  <div class="overlay" id="result">
+    <div class="res">
+      <div id="rtitle" style="font-weight:800;font-size:18px">خلصت!</div>
+      <div class="big" id="rbig">0</div>
+      <p id="rline"></p>
+      <p class="rec" id="rrec"></p>
+      <div class="dock" style="padding:12px 0 0"><button class="b" id="rmenu">التحديات</button><button class="b main" id="ragain">تاني</button></div>
+    </div>
   </div>
 </div>
-<div id="msg">اضغط ابدأ، وحط الموبايل على الأرض بزاوية جانبية بحيث جسمك كله يبان.</div>
-<div class="bar">
-  <button class="primary" id="start">ابدأ</button>
-  <button id="flip">قلب الكاميرا</button>
-  <button id="reset">تصفير</button>
+<div id="msg">—</div>
+<div class="dock">
+  <button class="b main" id="start">ابدأ</button>
+  <button class="b" id="flip">قلب</button>
+  <button class="b" id="menubtn">التحديات</button>
 </div>
 
 <script type="module">
 import { PoseLandmarker, FilesetResolver } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/+esm";
 
-const DOWN_ANGLE = 90, UP_ANGLE = 160;
+// ===== إعدادات الضبط =====
+const DOWN_ANGLE = 105;   // الكوع أقل من كده = نزلت
+const UP_ANGLE = 150;     // الكوع أكبر من كده = العدّة تتحسب فورًا (كان 160)
+const SMOOTH = 0.7;       // كل ما زاد كل ما التتبع أسرع (وأقل ثباتًا)
+const MIN_REP_MS = 280;   // أقل وقت بين ضغطتين لتجنب العدّ المزدوج
+
+const CHALLENGES = [
+  { id:"free", name:"حر", desc:"عدّ بدون حدود", type:"free" },
+  { id:"t10", name:"10 ضغطات", desc:"أسرع وقت", type:"target", target:10 },
+  { id:"t25", name:"25 ضغطة", desc:"أسرع وقت", type:"target", target:25 },
+  { id:"t50", name:"50 ضغطة", desc:"أسرع وقت", type:"target", target:50 },
+  { id:"s30", name:"30 ثانية", desc:"أكبر عدد", type:"timed", seconds:30 },
+  { id:"s60", name:"60 ثانية", desc:"أكبر عدد", type:"timed", seconds:60 },
+];
+const BONES = [[11,12],[11,13],[13,15],[12,14],[14,16],[11,23],[12,24],[23,24],[23,25],[25,27],[24,26],[26,28]];
+const ARMS = [[11,13,15],[12,14,16]];
+
 const $ = id => document.getElementById(id);
 const video = $("video"), canvas = $("canvas"), ctx = canvas.getContext("2d");
-let landmarker = null, stream = null, facing = "user", running = false;
-let count = 0, stage = "up", smooth = null, lastTs = -1;
+let landmarker = null, stream = null, facing = "user";
+let phase = "idle";                 // idle | countdown | active | done
+let cur = CHALLENGES[0], pick = CHALLENGES[0];
+let count = 0, stage = "up", smooth = null, lastRep = 0, t0 = 0, lastVT = -1;
 
-function setMsg(t) { $("msg").textContent = t; }
-
-function angle(a, b, c) {
-  const abx = a.x - b.x, aby = a.y - b.y, cbx = c.x - b.x, cby = c.y - b.y;
-  const dot = abx * cbx + aby * cby;
-  const mag = Math.hypot(abx, aby) * Math.hypot(cbx, cby) + 1e-6;
-  return Math.acos(Math.max(-1, Math.min(1, dot / mag))) * 180 / Math.PI;
+// ===== تخزين الأرقام القياسية =====
+let records = {};
+try { records = JSON.parse(localStorage.getItem("pushup_records") || "{}"); } catch (e) {}
+function saveRecords() { try { localStorage.setItem("pushup_records", JSON.stringify(records)); } catch (e) {} }
+function recText(c) {
+  const r = records[c.id];
+  if (r == null) return "";
+  return c.type === "target" ? "رقمك: " + r.toFixed(1) + " ث" : "رقمك: " + r;
 }
 
-function beep() {
+const setMsg = t => $("msg").textContent = t;
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+function beep(f = 880, d = 0.1) {
   try {
     const ac = beep.ac || (beep.ac = new (window.AudioContext || window.webkitAudioContext)());
     const o = ac.createOscillator(), g = ac.createGain();
-    o.frequency.value = 880; g.gain.value = 0.15;
-    o.connect(g); g.connect(ac.destination);
-    o.start(); o.stop(ac.currentTime + 0.12);
+    o.frequency.value = f; g.gain.value = 0.15; o.connect(g); g.connect(ac.destination);
+    o.start(); o.stop(ac.currentTime + d);
   } catch (e) {}
-  if (navigator.vibrate) navigator.vibrate(60);
 }
+const buzz = ms => { if (navigator.vibrate) navigator.vibrate(ms); };
 
+// ===== قايمة التحديات =====
+function renderMenu() {
+  $("grid").innerHTML = "";
+  CHALLENGES.forEach(c => {
+    const b = document.createElement("button");
+    b.className = "ch" + (c === pick ? " sel" : "");
+    b.innerHTML = `<b>${c.name}</b><span>${c.desc}</span><em>${recText(c)}</em>`;
+    b.onclick = () => { pick = c; renderMenu(); };
+    $("grid").appendChild(b);
+  });
+}
+function showMenu(show) { $("menu").classList.toggle("show", show); if (show) renderMenu(); }
+
+// ===== الموديل والكاميرا =====
 async function loadModel() {
-  setMsg("بحمّل موديل التتبع... (مرة واحدة)");
-  const fileset = await FilesetResolver.forVisionTasks(
-    "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm");
-  landmarker = await PoseLandmarker.createFromOptions(fileset, {
+  setMsg("بحمّل موديل التتبع... مرة واحدة بس");
+  const fs = await FilesetResolver.forVisionTasks("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm");
+  landmarker = await PoseLandmarker.createFromOptions(fs, {
     baseOptions: {
       modelAssetPath: "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task",
       delegate: "GPU"
     },
-    runningMode: "VIDEO",
-    numPoses: 1
+    runningMode: "VIDEO", numPoses: 1,
+    minPoseDetectionConfidence: 0.5, minPosePresenceConfidence: 0.5, minTrackingConfidence: 0.5
   });
 }
-
 async function openCamera() {
   if (stream) stream.getTracks().forEach(t => t.stop());
   stream = await navigator.mediaDevices.getUserMedia({
-    video: { facingMode: facing, width: { ideal: 640 }, height: { ideal: 480 } },
-    audio: false
-  });
-  video.srcObject = stream;
-  await video.play();
+    video: { facingMode: facing, width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 } }, audio: false });
+  video.srcObject = stream; await video.play();
   canvas.width = video.videoWidth; canvas.height = video.videoHeight;
   const m = facing === "user";
   video.classList.toggle("mirror", m); canvas.classList.toggle("mirror", m);
 }
 
-function pickArm(lm) {
-  const sides = [[11, 13, 15], [12, 14, 16]];
-  let best = null, bestVis = 0;
-  for (const ids of sides) {
-    const pts = ids.map(i => lm[i]);
-    const vis = Math.min(...pts.map(p => p.visibility ?? 0));
-    if (vis > bestVis) { bestVis = vis; best = pts; }
+// ===== الحساب =====
+function angle(a, b, c) {
+  const ax = a.x - b.x, ay = a.y - b.y, cx = c.x - b.x, cy = c.y - b.y;
+  const m = Math.hypot(ax, ay) * Math.hypot(cx, cy) + 1e-6;
+  return Math.acos(Math.max(-1, Math.min(1, (ax * cx + ay * cy) / m))) * 180 / Math.PI;
+}
+function elbowAngle(lm) {
+  let sum = 0, wsum = 0;
+  for (const [s, e, w] of ARMS) {
+    const vis = Math.min(lm[s].visibility ?? 0, lm[e].visibility ?? 0, lm[w].visibility ?? 0);
+    if (vis > 0.4) { sum += angle(lm[s], lm[e], lm[w]) * vis; wsum += vis; }
   }
-  return bestVis > 0.5 ? best : null;
+  return wsum ? sum / wsum : null;
 }
 
-function drawArm(pts) {
+// ===== الرسم: هيكل الجسم كله =====
+function drawBody(lm, color) {
   ctx.clearRect(0, 0, canvas.width, canvas.height);
-  if (!pts) return;
-  const w = canvas.width, h = canvas.height;
-  ctx.lineWidth = 6; ctx.strokeStyle = "#22c55e"; ctx.fillStyle = "#fff";
-  ctx.beginPath();
-  pts.forEach((p, i) => i ? ctx.lineTo(p.x * w, p.y * h) : ctx.moveTo(p.x * w, p.y * h));
-  ctx.stroke();
-  pts.forEach(p => { ctx.beginPath(); ctx.arc(p.x * w, p.y * h, 8, 0, 7); ctx.fill(); });
+  if (!lm) return;
+  const W = canvas.width, H = canvas.height;
+  ctx.lineCap = "round"; ctx.shadowColor = color; ctx.shadowBlur = 14;
+  ctx.strokeStyle = color; ctx.lineWidth = 7;
+  for (const [i, j] of BONES) {
+    if ((lm[i].visibility ?? 0) < 0.35 || (lm[j].visibility ?? 0) < 0.35) continue;
+    ctx.beginPath(); ctx.moveTo(lm[i].x * W, lm[i].y * H); ctx.lineTo(lm[j].x * W, lm[j].y * H); ctx.stroke();
+  }
+  ctx.shadowBlur = 0; ctx.fillStyle = "#fff";
+  [0, 11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28].forEach(i => {
+    if ((lm[i].visibility ?? 0) < 0.35) return;
+    ctx.beginPath(); ctx.arc(lm[i].x * W, lm[i].y * H, i === 0 ? 9 : 6, 0, 7); ctx.fill();
+  });
 }
 
+// ===== اللوب =====
 function loop() {
-  if (!running) return;
-  if (video.readyState >= 2) {
-    const ts = performance.now();
-    if (ts !== lastTs) {
-      lastTs = ts;
-      const res = landmarker.detectForVideo(video, ts);
-      const lm = res.landmarks && res.landmarks[0];
-      const arm = lm ? pickArm(lm) : null;
-      drawArm(arm);
-      if (arm) {
-        const raw = angle(arm[0], arm[1], arm[2]);
-        smooth = smooth === null ? raw : smooth * 0.6 + raw * 0.4;
-        if (smooth < DOWN_ANGLE && stage === "up") stage = "down";
-        else if (smooth > UP_ANGLE && stage === "down") {
-          stage = "up"; count++; beep();
-        }
-        $("angle").textContent = "الكوع: " + Math.round(smooth) + "°";
-      } else {
-        $("angle").textContent = "مش شايف دراعك";
+  if (video.readyState >= 2 && video.currentTime !== lastVT) {
+    lastVT = video.currentTime;
+    const res = landmarker.detectForVideo(video, performance.now());
+    const lm = res.landmarks && res.landmarks[0];
+    drawBody(lm, stage === "down" ? "#ffb020" : "#22e07a");
+
+    if (lm) {
+      const raw = elbowAngle(lm);
+      if (raw !== null) {
+        smooth = smooth === null ? raw : smooth * (1 - SMOOTH) + raw * SMOOTH;
+        if (phase === "active") step(smooth);
       }
-      $("count").textContent = count;
-      $("stage").textContent = stage === "up" ? "فوق" : "تحت";
     }
+    if (phase === "active") tick();
   }
   requestAnimationFrame(loop);
 }
 
-$("start").onclick = async () => {
-  const btn = $("start");
-  if (running) {
-    running = false; btn.textContent = "ابدأ"; setMsg("اتوقف.");
-    return;
+function step(a) {
+  const now = performance.now();
+  if (a < DOWN_ANGLE && stage === "up") { stage = "down"; paintStage(); }
+  else if (a > UP_ANGLE && stage === "down") {
+    stage = "up"; paintStage();
+    if (now - lastRep > MIN_REP_MS) {
+      lastRep = now; count++; onRep();
+    }
   }
+}
+function paintStage() { const s = $("stage"); s.textContent = stage === "up" ? "فوق ↑" : "تحت ↓"; s.className = "pill " + stage; }
+function onRep() {
+  const c = $("count"); c.textContent = count; c.classList.remove("bump"); void c.offsetWidth; c.classList.add("bump");
+  beep(); buzz(40);
+  if (cur.type === "target") {
+    $("barfill").style.width = Math.min(100, count / cur.target * 100) + "%";
+    $("sub").textContent = "فاضل " + Math.max(0, cur.target - count);
+    if (count >= cur.target) finish();
+  } else if (cur.type === "free") {
+    $("sub").textContent = "";
+  }
+}
+function tick() {
+  const el = (performance.now() - t0) / 1000;
+  if (cur.type === "timed") {
+    const left = Math.max(0, cur.seconds - el);
+    $("timer").textContent = left.toFixed(1) + "s";
+    $("barfill").style.width = (el / cur.seconds * 100) + "%";
+    if (left <= 0) finish();
+  } else $("timer").textContent = el.toFixed(1) + "s";
+}
+
+// ===== مسار التحدي =====
+function resetRun() {
+  count = 0; stage = "up"; smooth = null; lastRep = 0;
+  $("count").textContent = 0; $("timer").textContent = cur.type === "timed" ? cur.seconds.toFixed(1) + "s" : "0.0s";
+  $("barfill").style.width = "0"; $("bar").style.display = cur.type === "free" ? "none" : "block";
+  $("sub").textContent = cur.type === "target" ? "الهدف: " + cur.target : cur.type === "timed" ? "اعمل أكبر عدد في " + cur.seconds + " ثانية" : "";
+  $("chname").textContent = cur.name; paintStage();
+}
+
+async function begin() {
+  cur = pick; showMenu(false); $("result").classList.remove("show");
+  const btn = $("start"); btn.disabled = true;
   try {
-    btn.disabled = true;
     if (!landmarker) await loadModel();
-    await openCamera();
-    running = true; btn.textContent = "إيقاف"; setMsg("شغّال. انزل وطلّع وأنا هعد.");
-    loop();
+    if (!stream) { await openCamera(); loop(); }
   } catch (e) {
     console.error(e);
-    setMsg("حصلت مشكلة: " + (e.name === "NotAllowedError"
-      ? "لازم تسمح للكاميرا من إعدادات المتصفح."
-      : "تأكد إن الصفحة مفتوحة على https وإن النت شغال."));
-  } finally { btn.disabled = false; }
-};
+    setMsg(e.name === "NotAllowedError" ? "لازم تسمح للكاميرا من إعدادات المتصفح." : "تأكد إن الصفحة على https وإن النت شغال.");
+    btn.disabled = false; showMenu(true); return;
+  }
+  btn.disabled = false; resetRun(); phase = "countdown"; setMsg("استعد...");
+  const cd = $("cd"); cd.classList.add("show");
+  for (const n of [3, 2, 1]) { if (phase !== "countdown") return; cd.textContent = n; beep(600, 0.12); await sleep(1000); }
+  cd.classList.remove("show");
+  if (phase !== "countdown") return;
+  beep(1200, 0.25); buzz(120);
+  phase = "active"; t0 = performance.now(); btn.textContent = "إيقاف"; btn.classList.add("stop"); setMsg("يلا! 🔥");
+}
 
+function finish() {
+  if (phase !== "active") return;
+  phase = "done";
+  const el = (performance.now() - t0) / 1000;
+  const btn = $("start"); btn.textContent = "ابدأ"; btn.classList.remove("stop");
+  let line = "", rec = "", big = String(count);
+  if (cur.type === "target") {
+    const done = count >= cur.target;
+    big = done ? el.toFixed(1) + "s" : String(count);
+    line = done ? "خلّصت " + cur.target + " ضغطة" : "وقفت عند " + count + " من " + cur.target;
+    if (done && (records[cur.id] == null || el < records[cur.id])) { records[cur.id] = el; rec = "🏆 رقم قياسي جديد!"; saveRecords(); }
+    else if (records[cur.id] != null) rec = "أفضل وقت: " + records[cur.id].toFixed(1) + " ث";
+  } else if (cur.type === "timed") {
+    line = "في " + cur.seconds + " ثانية";
+    if (count > (records[cur.id] || 0)) { records[cur.id] = count; rec = "🏆 رقم قياسي جديد!"; saveRecords(); }
+    else rec = "أفضل رقم: " + records[cur.id];
+  } else line = "في " + el.toFixed(1) + " ثانية";
+  $("rtitle").textContent = "خلصت! 🎉"; $("rbig").textContent = big; $("rline").textContent = line; $("rrec").textContent = rec;
+  $("result").classList.add("show"); beep(1000, 0.3); buzz([80, 60, 160]); setMsg("—");
+}
+
+function stopNow() {
+  if (phase === "active") { finish(); return; }
+  phase = "idle"; $("cd").classList.remove("show");
+  const btn = $("start"); btn.textContent = "ابدأ"; btn.classList.remove("stop"); setMsg("—");
+}
+
+$("start").onclick = () => { if (phase === "active" || phase === "countdown") stopNow(); else begin(); };
+$("go").onclick = begin;
+$("ragain").onclick = begin;
+$("rmenu").onclick = () => { $("result").classList.remove("show"); phase = "idle"; showMenu(true); };
+$("menubtn").onclick = () => { if (phase === "active" || phase === "countdown") stopNow(); showMenu(true); };
 $("flip").onclick = async () => {
   facing = facing === "user" ? "environment" : "user";
   if (stream) { try { await openCamera(); } catch (e) { setMsg("مقدرتش أقلب الكاميرا."); } }
 };
 
-$("reset").onclick = () => {
-  count = 0; stage = "up"; smooth = null; $("count").textContent = 0;
-};
+renderMenu(); resetRun(); setMsg("اختار تحدي واضغط يلا نبدأ.");
 </script>
 </body>
 </html>
