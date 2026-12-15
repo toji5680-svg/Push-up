@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>عداد الضغط</title>
+<style>
+  :root { color-scheme: dark; --bg:#0f1115; --fg:#fff; --accent:#22c55e; --mut:#9ca3af; }
+  * { box-sizing: border-box; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--fg);
+    font-family: system-ui, -apple-system, "Segoe UI", Tahoma, sans-serif; }
+  body { display:flex; flex-direction:column; padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); }
+  .stage { position:relative; flex:1; min-height:0; background:#000; overflow:hidden; }
+  video, canvas { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
+  .mirror { transform: scaleX(-1); }
+  .hud { position:absolute; top:12px; inset-inline:12px; display:flex; justify-content:space-between;
+    align-items:flex-start; pointer-events:none; }
+  .count { font-size:72px; font-weight:800; line-height:1; color:var(--accent);
+    text-shadow:0 2px 12px rgba(0,0,0,.7); }
+  .info { text-align:end; font-size:14px; color:#fff; text-shadow:0 1px 6px rgba(0,0,0,.8); }
+  .bar { display:flex; gap:8px; padding:12px; }
+  button { flex:1; padding:14px 8px; font-size:16px; font-weight:600; border:0; border-radius:12px;
+    background:#1f2430; color:var(--fg); }
+  button.primary { background:var(--accent); color:#04210f; }
+  #msg { padding:0 12px 10px; font-size:13px; color:var(--mut); text-align:center; min-height:20px; }
+</style>
+</head>
+<body>
+<div class="stage">
+  <video id="video" class="mirror" playsinline muted></video>
+  <canvas id="canvas" class="mirror"></canvas>
+  <div class="hud">
+    <div class="count" id="count">0</div>
+    <div class="info"><div id="stage">—</div><div id="angle"></div></div>
+  </div>
+</div>
+<div id="msg">اضغط ابدأ، وحط الموبايل على الأرض بزاوية جانبية بحيث جسمك كله يبان.</div>
+<div class="bar">
+  <button class="primary" id="start">ابدأ</button>
+  <button id="flip">قلب الكاميرا</button>
+  <button id="reset">تصفير</button>
+</div>
+
+<script type="module">
+import { PoseLandmarker, FilesetResolver } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/+esm";
+
+const DOWN_ANGLE = 90, UP_ANGLE = 160;
+const $ = id => document.getElementById(id);
+const video = $("video"), canvas = $("canvas"), ctx = canvas.getContext("2d");
+let landmarker = null, stream = null, facing = "user", running = false;
+let count = 0, stage = "up", smooth = null, lastTs = -1;
+
+function setMsg(t) { $("msg").textContent = t; }
+
+function angle(a, b, c) {
+  const abx = a.x - b.x, aby = a.y - b.y, cbx = c.x - b.x, cby = c.y - b.y;
+  const dot = abx * cbx + aby * cby;
+  const mag = Math.hypot(abx, aby) * Math.hypot(cbx, cby) + 1e-6;
+  return Math.acos(Math.max(-1, Math.min(1, dot / mag))) * 180 / Math.PI;
+}
+
+function beep() {
+  try {
+    const ac = beep.ac || (beep.ac = new (window.AudioContext || window.webkitAudioContext)());
+    const o = ac.createOscillator(), g = ac.createGain();
+    o.frequency.value = 880; g.gain.value = 0.15;
+    o.connect(g); g.connect(ac.destination);
+    o.start(); o.stop(ac.currentTime + 0.12);
+  } catch (e) {}
+  if (navigator.vibrate) navigator.vibrate(60);
+}
+
+async function loadModel() {
+  setMsg("بحمّل موديل التتبع... (مرة واحدة)");
+  const fileset = await FilesetResolver.forVisionTasks(
+    "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm");
+  landmarker = await PoseLandmarker.createFromOptions(fileset, {
+    baseOptions: {
+      modelAssetPath: "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task",
+      delegate: "GPU"
+    },
+    runningMode: "VIDEO",
+    numPoses: 1
+  });
+}
+
+async function openCamera() {
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  stream = await navigator.mediaDevices.getUserMedia({
+    video: { facingMode: facing, width: { ideal: 640 }, height: { ideal: 480 } },
+    audio: false
+  });
+  video.srcObject = stream;
+  await video.play();
+  canvas.width = video.videoWidth; canvas.height = video.videoHeight;
+  const m = facing === "user";
+  video.classList.toggle("mirror", m); canvas.classList.toggle("mirror", m);
+}
+
+function pickArm(lm) {
+  const sides = [[11, 13, 15], [12, 14, 16]];
+  let best = null, bestVis = 0;
+  for (const ids of sides) {
+    const pts = ids.map(i => lm[i]);
+    const vis = Math.min(...pts.map(p => p.visibility ?? 0));
+    if (vis > bestVis) { bestVis = vis; best = pts; }
+  }
+  return bestVis > 0.5 ? best : null;
+}
+
+function drawArm(pts) {
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  if (!pts) return;
+  const w = canvas.width, h = canvas.height;
+  ctx.lineWidth = 6; ctx.strokeStyle = "#22c55e"; ctx.fillStyle = "#fff";
+  ctx.beginPath();
+  pts.forEach((p, i) => i ? ctx.lineTo(p.x * w, p.y * h) : ctx.moveTo(p.x * w, p.y * h));
+  ctx.stroke();
+  pts.forEach(p => { ctx.beginPath(); ctx.arc(p.x * w, p.y * h, 8, 0, 7); ctx.fill(); });
+}
+
+function loop() {
+  if (!running) return;
+  if (video.readyState >= 2) {
+    const ts = performance.now();
+    if (ts !== lastTs) {
+      lastTs = ts;
+      const res = landmarker.detectForVideo(video, ts);
+      const lm = res.landmarks && res.landmarks[0];
+      const arm = lm ? pickArm(lm) : null;
+      drawArm(arm);
+      if (arm) {
+        const raw = angle(arm[0], arm[1], arm[2]);
+        smooth = smooth === null ? raw : smooth * 0.6 + raw * 0.4;
+        if (smooth < DOWN_ANGLE && stage === "up") stage = "down";
+        else if (smooth > UP_ANGLE && stage === "down") {
+          stage = "up"; count++; beep();
+        }
+        $("angle").textContent = "الكوع: " + Math.round(smooth) + "°";
+      } else {
+        $("angle").textContent = "مش شايف دراعك";
+      }
+      $("count").textContent = count;
+      $("stage").textContent = stage === "up" ? "فوق" : "تحت";
+    }
+  }
+  requestAnimationFrame(loop);
+}
+
+$("start").onclick = async () => {
+  const btn = $("start");
+  if (running) {
+    running = false; btn.textContent = "ابدأ"; setMsg("اتوقف.");
+    return;
+  }
+  try {
+    btn.disabled = true;
+    if (!landmarker) await loadModel();
+    await openCamera();
+    running = true; btn.textContent = "إيقاف"; setMsg("شغّال. انزل وطلّع وأنا هعد.");
+    loop();
+  } catch (e) {
+    console.error(e);
+    setMsg("حصلت مشكلة: " + (e.name === "NotAllowedError"
+      ? "لازم تسمح للكاميرا من إعدادات المتصفح."
+      : "تأكد إن الصفحة مفتوحة على https وإن النت شغال."));
+  } finally { btn.disabled = false; }
+};
+
+$("flip").onclick = async () => {
+  facing = facing === "user" ? "environment" : "user";
+  if (stream) { try { await openCamera(); } catch (e) { setMsg("مقدرتش أقلب الكاميرا."); } }
+};
+
+$("reset").onclick = () => {
+  count = 0; stage = "up"; smooth = null; $("count").textContent = 0;
+};
+</script>
+</body>
+</html>
